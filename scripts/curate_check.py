@@ -15,6 +15,12 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 
+INDEX_MAX_LINES = 200
+INDEX_MAX_UTF16_UNITS = 25_000
+INDEX_SOFT_LINES = INDEX_MAX_LINES * 3 // 4
+INDEX_SOFT_UTF16_UNITS = INDEX_MAX_UTF16_UNITS * 3 // 4
+
+
 def digest(data):
     return hashlib.sha256(data).hexdigest()
 
@@ -281,10 +287,10 @@ def inspect(args):
         metrics=dict(lines=lines,utf16_units=units,utf8_bytes=byte_count,
                      version=args.claude_version,exact_model_verified=False,
                      limit_basis='default_index_budget',
-                     would_truncate=(lines>200 or units>25000))
+                     would_truncate=(lines > INDEX_MAX_LINES or units > INDEX_MAX_UTF16_UNITS))
         if metrics['would_truncate']:
             issues.append(issue('index_load_limit','MEMORY.md'))
-        if byte_count>25000 or lines>150:
+        if lines > INDEX_SOFT_LINES or units > INDEX_SOFT_UTF16_UNITS:
             issues.append(issue('index_soft_budget','MEMORY.md',severity='warning'))
     if args.snapshot:
         path=reject_symlinks(args.snapshot)

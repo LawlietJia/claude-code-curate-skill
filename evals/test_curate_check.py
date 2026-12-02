@@ -197,22 +197,31 @@ class CurateCheckTests(unittest.TestCase):
         (self.memory/'MEMORY.md').unlink()
         self.run_cli('inspect','--memory',self.memory,code=1)
 
-    def test_chinese_utf8_soft_budget_does_not_equal_runtime_truncation(self):
-        (self.memory/'MEMORY.md').write_text('中'*9000+'\n')
-        r=self.run_cli('inspect','--memory',self.memory)
-        self.assertGreater(r['index']['utf8_bytes'],25000)
-        self.assertEqual(r['index']['utf16_units'],9000)
-        self.assertFalse(r['index']['would_truncate'])
+    def test_index_budgets_use_utf16_units_for_all_scripts(self):
+        for units in (9000, 18750, 18751, 25000, 25001):
+            for char, width in [('a', 1), ('中', 1), ('😀', 2)]:
+                with self.subTest(char=char, units=units):
+                    text = char * (units // width) + 'a' * (units % width)
+                    (self.memory / 'MEMORY.md').write_text(text)
+                    over_limit = units > 25000
+                    result = self.run_cli('inspect', '--memory', self.memory, code=int(over_limit))
+                    kinds = {issue['type'] for issue in result['issues']}
+                    self.assertEqual(result['index']['utf8_bytes'], len(text.encode('utf-8')))
+                    self.assertEqual(result['index']['utf16_units'], units)
+                    self.assertEqual('index_soft_budget' in kinds, units > 18750)
+                    self.assertEqual('index_load_limit' in kinds, over_limit)
+                    self.assertEqual(result['index']['would_truncate'], over_limit)
 
     def test_index_limit_applies_without_version_and_across_versions(self):
         for version in [None, '2.1.300', '3.0.0']:
             args=[] if version is None else ['--claude-version',version]
-            for lines in [200,201]:
+            for lines in [150,151,200,201]:
                 with self.subTest(version=version,lines=lines):
                     (self.memory/'MEMORY.md').write_text('\n'.join('line '+str(i) for i in range(lines)))
                     r=self.run_cli('inspect','--memory',self.memory,*args,code=int(lines>200))
                     self.assertEqual(r['index']['would_truncate'],lines>200)
                     self.assertEqual(r['index']['version'],version)
+                    self.assertEqual(any(i['type']=='index_soft_budget' for i in r['issues']),lines>150)
                     self.assertFalse(any(i['type']=='runtime_limit_unverified' for i in r['issues']))
 
     def test_character_budget_is_version_independent(self):
