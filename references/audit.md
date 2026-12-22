@@ -68,6 +68,18 @@ python3 "$CURATE_DIR/scripts/curate_check.py" feedback --ledger "$CURATE_DIR/ass
 
 新 pattern_key 用 `领域.主题`：领域限 user/project/workflow/tool/skill/hook/search/environment/knowledge；主题用小写字母、数字和连字符，例如 `tool.render-auth`。先搜同义词和旧 key 再创建，避免版本、主机、路径快照进入 key。同义别名可简写在现有主题正文，不另建大词表。append 拒绝随意新造非规范 key；旧账本或当前 v3 已有的精确 key 可继续复用，不要求批量改名。key 是分组检索线索，知识身份还要看项目、具体目标与适用条件，不因同 key 强并。
 
+## 工程建议接续
+
+`feedback` 同时返回 `followups` 的 total、items、next_offset、warnings。两组各自分页：顶层 next_offset 传 `--offset`，建议的 next_offset 传 `--follow-up-offset`。一组读完可传该组总数跳过，限长摘要用 event_id 回查原文。先读完所需概况再写，变动后从头查询。可疑标记按警告中的事件号核查，不当作已解决。不得把未读页当作已核实。
+
+仅登记有证据、修法和复查价值的具体缺口。先按项目、目标和条件比对现有事项；摘要同名不合并。沿用原动作（仅核实用 verify），每条只跟踪一项。detail 前部写目标、剩余差异、建议和再查条件，verification 写实际验收依据。只在原 record 命令末尾加参数：
+
+- 新建加 `--follow-up open`，返回的 event_id 同时是问题号。反馈本身不加标记。
+- 更新加 `--follow-up open --issue 原问题号 --previous 最近事件号`。部分完成、待授权或换方案只更新剩余差异。验收通过改用 resolved，用户撤销用 withdrawn，有证据失效用 invalid。复发有新依据时用 open 沿原项重开。
+- 已有未结项覆盖时复用。否则在复核动作上同时登记，或先逐项保存并确认再消费相关反馈。失败停止记账，按原事件文件不带参数重试；若明确为过时更新或反馈已被其他轮复核，重读最新记录后再决定。完全相同的未结建议返回原 event_id，按该编号接续。无进展不写、不重复提醒。脚本保留 detail 末行的 `@curate-followup/` 标记，禁止自行拼写或复制。核对实际交付入口后才能结案；真实复用另看后续反馈。
+
+旧建议不批量回填。Quick 顺带核对相关主题，Deep 结合项目盘点和 history 查旧建议用语、主题与同义词，先核对后续处理和当前依据，只补仍有缺口的本项目事项。未知归属要有独立依据。分别说明未结复核、历史检索范围与遗漏，不声称找齐全部自由文本。
+
 ## 反馈及消费契约
 
 反馈事件使用 action=feedback；target 只含一个稳定具体知识位置，同一知识保持同一规范路径与锚点，并填写：
@@ -78,6 +90,6 @@ python3 "$CURATE_DIR/scripts/curate_check.py" feedback --ledger "$CURATE_DIR/ass
 
 effect 限 helped/failed/exception/corrected。已有知识实际应用才记使用反馈，用户明确纠正已有知识也可记 corrected；新提炼方法的验证放在 create/merge 的 detail、verification，不追记为记忆复用。只有读取、未观察到使用、助手刚写好不算反馈。任务 ID 不能用每次治理的 run_id 代替；同任务出现新证据或反例可以追加不同反馈，但不增加独立任务数。相同项目+目标+task_id+effect+evidence，即使换 event_id/run_id 仍不追加；同任务矛盾信号计入复核而非成功票。依据 summary 定位候选，再核验原证据；不按计数自动改正文或排序。
 
-消费完成后在 merge/dedup/promote/verify/archive/delete 事件加入 `reviewed_feedback: ["记账返回的反馈event_id"]`，target 包含原知识目标及实际受影响位置，detail 写处置和理由，verification 写实际检查。脚本在落盘前确认引用的是此前同项目、同目标的反馈；反馈后才追加消费事件。需要改文件时，检查通过后才标已处理；知识无改动但已充分复核可用 verify；如有尚未实施的工程建议，在 detail/verification 中明确。reviewed_feedback 不表示工程问题已解决。知识仍错误先修正，知识证据不足保留 pending；不为等待工程实施长期挂起已复核反馈。一次处理可引用多条反馈，原反馈不改写。
+消费完成后在 merge/dedup/promote/verify/archive/delete 事件加入 `reviewed_feedback: ["记账返回的反馈event_id"]`，target 包含原知识目标及实际受影响位置，detail 写处置和理由，verification 写实际检查。脚本在落盘前确认引用的是此前同项目、同目标的反馈；反馈后才追加消费事件。需要改文件时，检查通过后才标已处理；知识无改动但已充分复核可用 verify；有待落实建议按上节接续。reviewed_feedback 不表示工程问题已解决。知识仍错误先修正，知识证据不足保留 pending；不为等待工程实施长期挂起已复核反馈。一次处理可引用多条反馈，原反馈不改写。
 
-`feedback` 默认返回全部该项目的未处理反馈（分页）；Quick 可用 `--target` 缩小到本次主题并报告其余范围。summary 按项目/目标/任务去重，负向或相互矛盾的同任务信号不计 helped_tasks。只依据新证据处理，累计次数本身不触发再次治理。
+`feedback` 默认返回全部该项目的未处理反馈（分页）；仅在明确限定范围时用 `--target`，同时限制建议查询。summary 按项目/目标/任务去重，负向或相互矛盾的同任务信号不计 helped_tasks。只依据新证据处理，累计次数本身不触发再次治理。

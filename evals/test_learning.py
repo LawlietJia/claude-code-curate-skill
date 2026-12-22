@@ -17,6 +17,25 @@ class LearningTests(unittest.TestCase):
     def append_event(self,path,code=0):
         return self.run_cli('append','--ledger',self.root/'curate-events.v3.jsonl','--event',path,code=code)
 
+
+    def test_followup_scope_and_unmarked_history(self):
+        self.append_event(self.event(detail='建议未落实，请复核'))
+        ledger=self.root/'curate-events.v3.jsonl'
+        inp=self.root/'input.json'
+        inp.write_text(json.dumps(dict(project=str(self.root),mode='quick',action='verify',
+            target=['doc.md'],detail='待验收',verification='确认模板默认值有误')))
+        self.run_cli('record','--ledger',ledger,'--input',inp,'--event',self.root/'saved.json',
+                     '--follow-up','open')
+        self.append_event(self.event(event_id='other',detail='已实施，示例'))
+        def lookup(root,*args):
+            return self.run_cli('feedback','--ledger',ledger,'--project',root,*args)['followups']
+        original=ledger.read_bytes()
+        self.assertEqual(lookup(self.root)['total'],1)
+        self.assertEqual(lookup(self.root/'other')['total'],0)
+        self.assertEqual(lookup(self.root,'--target','elsewhere.md')['total'],0)
+        self.assertEqual(lookup(self.root,'--target','doc.md')['total'],1)
+        self.assertEqual(ledger.read_bytes(),original)
+
     def test_scoped_history_includes_unknown_legacy_and_separate_current(self):
         legacy=self.root/'curate-history.jsonl'
         legacy.write_text(json.dumps(dict(pattern_key='tool:render:auth',detail='auth legacy'))+'\ninvalid\n'+json.dumps(dict(project='/unrelated/project',pattern_key='tool:render:auth',detail='auth elsewhere'))+'\n')

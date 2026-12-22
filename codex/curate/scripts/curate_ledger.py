@@ -236,6 +236,18 @@ def select(events, scope, pending=False, query=''):
     return [e for e in scoped if query.casefold() in json.dumps(e, ensure_ascii=False).casefold()]
 
 
+def submitted_only(items, root):
+    """Filter pending issues before pagination. Never open a note or judge adoption."""
+    require(root == str(home()), '--submitted-only requires the current CODEX_HOME')
+    notes = home() / 'memories' / 'extensions' / 'ad_hoc' / 'notes'
+    def allowed(submission):
+        path = Path(submission['path'])
+        return (path.parent == notes and path.suffix == '.md'
+                and not any(part.is_symlink() for part in (path, *path.parents)))
+    return [e for e in items if e['type'] == 'issue' and e['submissions']
+            and all(allowed(s) for s in e['submissions'])]
+
+
 def page(events, offset=0, limit=20, full=False):
     require(offset >= 0 and 1 <= limit <= 100, 'offset >= 0 and limit 1..100 required')
     items = events[offset:offset + limit]
@@ -262,6 +274,9 @@ def main():
             cmd.add_argument('--offset', type=int, default=0)
             cmd.add_argument('--limit', type=int, default=20)
             cmd.add_argument('--full', action='store_true')
+            if name == 'pending':
+                cmd.add_argument('--submitted-only', action='store_true',
+                                 help='Only user issues with native correction submissions')
             if name == 'history':
                 cmd.add_argument('--query', default='')
     args = parser.parse_args()
@@ -275,8 +290,11 @@ def main():
             else:
                 require(absolute(args.root), 'use a normalized absolute root')
                 scope = {'kind': args.scope_kind, 'root': args.root}
-                result = page(select(events, scope, args.command == 'pending', getattr(args, 'query', '')),
-                              args.offset, args.limit, args.full)
+                items = select(events, scope, args.command == 'pending', getattr(args, 'query', ''))
+                if getattr(args, 'submitted_only', False):
+                    require(args.scope_kind == 'user', '--submitted-only requires user scope')
+                    items = submitted_only(items, args.root)
+                result = page(items, args.offset, args.limit, args.full)
         print(json.dumps(result, ensure_ascii=False))
     except (OSError, ValueError, TypeError, KeyError) as err:
         print(json.dumps({'error': str(err)}, ensure_ascii=False), file=sys.stderr)

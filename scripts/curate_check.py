@@ -438,6 +438,85 @@ def history(args):
                 note='Candidate evidence only. Unknown project remains unknown; read active knowledge separately. Old rows are not efficacy counts.')
 
 
+# Keep machine state out of the v3 schema and of the knowledge itself.
+FOLLOW_PREFIX = '@curate-followup/'
+FOLLOW_V1 = FOLLOW_PREFIX + '1 '
+FOLLOW_STATES = ('open', 'resolved', 'withdrawn', 'invalid')
+FOLLOW_ACTIONS = {'create', 'merge', 'dedup', 'promote', 'archive', 'delete', 'verify'}
+
+
+def encode_followup(event, args):
+    state, issue_id, previous = args.follow_up, args.issue, args.previous
+    if any(line.startswith(FOLLOW_PREFIX) for line in event['detail'].split('\n')):
+        raise ValueError('Reserved follow-up marker in detail; use --follow-up')
+    if not state:
+        if issue_id is not None or previous is not None:
+            raise ValueError('Tracking references require --follow-up')
+        return
+    if event['action'] not in FOLLOW_ACTIONS:
+        raise ValueError('Track suggestions on a governance action, not on feedback')
+    if issue_id is None and previous is None and state == 'open':
+        issue_id = event['event_id']
+    elif not (issue_id and previous):
+        raise ValueError('Updates need --issue and --previous')
+    data = [event['event_id'], issue_id, previous, state]
+    event['detail'] += '\n' + FOLLOW_V1 + json.dumps(data, separators=(',', ':'))
+
+
+def parse_followup(row):
+    body, _, marker = row['detail'].rpartition('\n')
+    if not marker.startswith(FOLLOW_V1) or not body.strip() or row['action'] not in FOLLOW_ACTIONS:
+        raise ValueError('Invalid follow-up marker')
+    fields = json.loads(marker[len(FOLLOW_V1):])
+    if (not isinstance(fields, list) or len(fields) != 4 or fields[0] != row['event_id']
+            or not isinstance(fields[1], str) or not fields[1].strip()
+            or fields[3] not in FOLLOW_STATES
+            or any(line.startswith(FOLLOW_PREFIX) for line in body.split('\n'))
+            or marker != FOLLOW_V1 + json.dumps(fields, separators=(',', ':'))):
+        raise ValueError('Invalid or copied follow-up marker')
+    return fields[1], fields[2], fields[3], body
+
+
+def transition(row, latest):
+    key, previous, status, body = parse_followup(row)
+    prior = latest.get(key)
+    if prior is None:
+        if key != row['event_id'] or previous is not None or status != 'open':
+            raise ValueError('Unknown issue in this project')
+    elif (previous != prior['event_id'] or
+          (prior['status'] != 'open' and status != 'open')):
+        raise ValueError('Stale previous or invalid transition; check latest issue')
+    return key, status, body
+
+
+def followup_state(rows):
+    latest, warnings = {}, []
+    for row in rows:
+        if not any(line.startswith(FOLLOW_PREFIX) for line in row['detail'].split('\n')):
+            continue
+        try:
+            key, status, body = transition(row, latest)
+            latest[key] = dict(issue_id=key, event_id=row['event_id'], status=status,
+                               target=row['target'], detail=body)
+        except (ValueError, RecursionError):
+            warnings.append(row['event_id'])
+    return latest, warnings
+
+
+def followup_page(rows, args):
+    latest, warnings = followup_state(rows)
+    items = [x for x in latest.values() if x['status'] == 'open'
+             and (not args.target or args.target in x['target'])]
+    start = args.follow_up_offset
+    end = start + args.limit
+    page = items[start:end]
+    for item in page:
+        if len(item['detail']) > 240:
+            item['detail'] = item['detail'][:240] + '…'
+    return dict(total=len(items), items=page, next_offset=end if end < len(items) else None,
+                warnings=warnings)
+
+
 def feedback(args):
     project=str(Path(args.project).resolve())
     rows=[x for x in ledger_events(args.ledger) if x['project']==project]
@@ -453,7 +532,7 @@ def feedback(args):
                   helped_tasks=sum(effects=={'helped'} for effects in tasks.values()),
                   review_tasks=sum(effects!={'helped'} for effects in tasks.values())) for target,tasks in sorted(grouped.items())]
     page=pending[args.offset:args.offset+args.limit];end=args.offset+len(page)
-    return dict(ok=True,pending=page,pending_count=len(pending),summary=summary,
+    return dict(ok=True,followups=followup_page(rows,args),pending=page,pending_count=len(pending),summary=summary,
                 truncated=end<len(pending),next_offset=end if end<len(pending) else None,
                 note='Counts deduplicate project/target/task; conflicting effects are not success votes. Counts are recorded signals, not proof or an automatic ranking.')
 
@@ -489,6 +568,9 @@ def record(args):
         prepared = dict(draft, schema_version=3, run_id=run_id,
                         event_id=f'{run_id}:{sequence}', ts=dt.datetime.now().astimezone().isoformat())
         validate_new_event(prepared)
+        encode_followup(prepared, args)
+    elif args.follow_up or args.issue is not None or args.previous is not None:
+        raise ValueError("Retry a saved event without tracking options")
 
     created = False
     # Relative paths may replay an existing event, but must never create one in cwd.
@@ -527,7 +609,12 @@ def record(args):
             except (ValueError, TypeError) as error:
                 raise ValueError('Saved event is invalid; preserve it and resolve before retry: '+str(error)) from error
             business = {key: value for key, value in event.items() if key not in AUTOMATIC_FIELDS}
-            if draft is not None and draft != business:
+            if draft is not None:
+                # Rebuild the same marker with the saved id, not a fresh retry id.
+                expected = dict(draft, event_id=event['event_id'])
+                encode_followup(expected, args)
+                del expected['event_id']
+            if draft is not None and expected != business:
                 raise ValueError('Input conflicts with saved event; inspect the original event and ledger')
             if args.run_id is not None and args.run_id != event['run_id']:
                 raise ValueError('run-id conflicts with saved event')
@@ -554,6 +641,25 @@ def append(args):
         if event['event_id'] in identities:
             if identities[event['event_id']]!=event: raise ValueError('Conflicting event_id; ledger unchanged')
             return dict(ok=True,appended=False,event_id=event['event_id'])
+        reviewed = set(event.get('reviewed_feedback', ()))
+        if reviewed and any(reviewed.intersection(x.get('reviewed_feedback', ())) for x in identities.values()):
+            raise ValueError('Feedback already reviewed; reread the ledger before recording')
+        if any(line.startswith(FOLLOW_PREFIX) for line in event['detail'].split('\n')):
+            scoped = (x for x in identities.values() if x['project'] == event['project'])
+            latest, _ = followup_state(scoped)
+            issue_id, status, detail = transition(event, latest)
+            if status == 'open':
+                # Compare full content, never just topic names. An update can
+                # reuse only its own previous event, not a different issue.
+                candidates = [latest[issue_id]] if issue_id in latest else latest.values()
+                for item in candidates:
+                    if item['status'] != 'open' or item['detail'] != detail:
+                        continue
+                    old = identities[item['event_id']]
+                    if all(old.get(k) == event.get(k) for k in
+                           ('target','verification','action','source','pattern_key','reviewed_feedback')):
+                        return dict(ok=True, appended=False, event_id=item['event_id'],
+                                    reason='Same open suggestion already recorded')
         key=event.get('pattern_key')
         if key and not canonical_key(key):
             known={x.get('pattern_key') for x in identities.values()}
@@ -611,6 +717,9 @@ def main():
     p=sub.add_parser('record',help='Save a retryable event and append it through the validated ledger writer')
     p.add_argument('--ledger',required=True)
     p.add_argument('--event',required=True,help='Saved event file; use an absolute path to create it')
+    p.add_argument('--follow-up', choices=FOLLOW_STATES, help='Track one engineering suggestion')
+    p.add_argument('--issue', help='Original event ID for a follow-up update')
+    p.add_argument('--previous', help='Latest event ID for this issue')
     p.add_argument('--input',help='Business-field JSON for a new event; omit to retry the saved event')
     p.add_argument('--run-id',help='Reuse the current run ID for subsequent events')
     p.add_argument('--sequence',type=int,help='Positive event sequence; new events default to 1')
@@ -625,7 +734,9 @@ def main():
     p=sub.add_parser('feedback',help='Read pending feedback and per-task recorded signals')
     p.add_argument('--ledger',required=True);p.add_argument('--project',required=True);p.add_argument('--target')
     p.add_argument('--limit',type=int,default=10);p.add_argument('--offset',type=int,default=0)
+    p.add_argument('--follow-up-offset', type=int, default=0)
     args=parser.parse_args()
+    if getattr(args, 'follow_up_offset', 0) < 0: parser.error('follow-up-offset must be nonnegative')
     if hasattr(args,'limit') and (not 1<=args.limit<=100 or args.offset<0): parser.error('limit must be 1..100 and offset nonnegative')
     try: result=globals()[args.command](args)
     except (OSError,ValueError,TypeError,KeyError,UnicodeError) as e: result=dict(ok=False,error=str(e))

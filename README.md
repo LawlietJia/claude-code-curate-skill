@@ -4,8 +4,8 @@
 
 | 平台 | 当前版本 | 源码入口 | 独立下载 |
 |---|---|---|---|
-| Claude Code | 2.2.14 | [根目录 SKILL.md](SKILL.md) | [Claude Code 2.2.14 安装包](https://github.com/LawlietJia/claude-code-curate-skill/releases/download/v2.2.14/curate-claude-code-v2.2.14.zip) |
-| Codex | 1.0.1 | [codex/curate/SKILL.md](codex/curate/SKILL.md) | [Codex 安装包](https://github.com/LawlietJia/claude-code-curate-skill/releases/download/codex-v1.0.1/curate-codex-v1.0.1.zip) |
+| Claude Code | 2.3.1 | [根目录 SKILL.md](SKILL.md) | [Claude Code 2.3.1 安装包](https://github.com/LawlietJia/claude-code-curate-skill/releases/download/v2.3.1/curate-claude-code-v2.3.1.zip) |
+| Codex | 1.1.1 | [codex/curate/SKILL.md](codex/curate/SKILL.md) | [Codex 1.1.1 安装包](https://github.com/LawlietJia/claude-code-curate-skill/releases/download/codex-v1.1.1/curate-codex-v1.1.1.zip) |
 
 - **Claude Code**：安装包内 `curate/` 放入 `~/.claude/skills/`；调用 `/curate` 或 `/curate --deep`。
 - **Codex**：安装包内 `curate/` 放入实际 `CODEX_HOME/skills/`，未设置时为 `~/.codex/skills/`；调用 `$curate`、`$curate --deep`，加 `--check` 仅检查。

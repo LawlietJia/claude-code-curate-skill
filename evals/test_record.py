@@ -46,6 +46,108 @@ class RecordTests(unittest.TestCase):
     def rows(self):
         return [json.loads(line) for line in self.ledger.read_text().splitlines()]
 
+
+    def track(self, name, state='open', issue=None, previous=None, code=0):
+        args = ['--input', self.input, '--follow-up', state]
+        if issue:
+            args.extend(['--issue', issue, '--previous', previous])
+        return self.record(*args, event=self.root/name, code=code)
+
+    def pending(self, *args):
+        return self.cli('feedback', '--ledger', self.ledger, '--project', self.root, *args)
+
+
+
+    def test_two_followups_cannot_consume_the_same_feedback(self):
+        self.write_input(dict(self.draft,action='feedback',feedback=dict(
+            task_id='t',effect='failed',evidence='错例')))
+        f=self.record('--input',self.input)['event_id']
+        self.write_input(dict(self.draft,reviewed_feedback=[f]))
+        def attempt(n):
+            return subprocess.run([sys.executable,'-B',str(SCRIPT),'record','--ledger',
+                str(self.ledger),'--event',str(self.root/str(n)),'--input',str(self.input),
+                '--follow-up','open'],capture_output=True,text=True,timeout=10)
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            attempts=list(executor.map(attempt,range(2)))
+        self.assertEqual(sorted(x.returncode for x in attempts),[0,1])
+        self.assertIn('already reviewed',next(x.stdout for x in attempts if x.returncode))
+        self.assertEqual(self.pending()['followups']['total'],1)
+        self.assertEqual(len(self.rows()),2)
+
+    def test_followup_duplicate_first_write_and_noop(self):
+        first=self.track('first')['event_id']
+        another=self.track('another')
+        self.assertFalse(another['appended'])
+        self.assertEqual(another['event_id'],first)
+        self.assertFalse(self.track('same','open',first,first)['appended'])
+        self.assertEqual(len(self.rows()),1)
+        self.write_input(dict(self.draft,detail='同主题的另一个问题'))
+        self.track('second')
+        self.assertEqual(self.pending()['followups']['total'],2)
+
+    def test_followup_roundtrip(self):
+        first = self.track('first')['event_id']
+        self.assertEqual(self.pending()['followups']['items'][0]['issue_id'], first)
+        self.assertEqual(self.rows()[0]['schema_version'], 3)
+        self.assertEqual(self.rows()[0]['detail'].splitlines()[:-1], self.draft['detail'].splitlines())
+        self.write_input(dict(self.draft, detail='还差导出入口'))
+        second = self.track('partial','open',first,first)['event_id']
+        self.assertEqual(self.pending()['followups']['total'], 1)
+        self.assertEqual(self.pending()['followups']['items'][0]['detail'],'还差导出入口')
+        self.write_input(dict(self.draft, verification='交付版已拦住错误并放过例外'))
+        done = self.track('fixed','resolved',first,second)['event_id']
+        self.assertEqual(self.pending()['followups']['total'], 0)
+        self.write_input(dict(self.draft, detail='另一任务再次发生'))
+        self.track('again','open',first,done)
+        self.assertEqual(self.pending()['followups']['items'][0]['issue_id'], first)
+
+    def test_followup_retry_and_conflict(self):
+        first = self.track('first')['event_id']
+        self.assertFalse(self.track('first')['appended'])
+        self.assertFalse(self.record(event=self.root/'first')['appended'])
+        self.track('first','withdrawn',first,first,code=1)
+        self.write_input(dict(self.draft, project=str(self.root/'other')))
+        self.track('other','resolved',first,first,code=1)
+        self.write_input(self.draft)
+        self.track('fixed','resolved',first,first)
+        self.track('stale','invalid',first,first,code=1)
+        self.assertFalse(self.track('first')['appended'])
+        self.assertEqual(len(self.rows()),2)
+        self.assertEqual(self.pending()['followups']['total'],0)
+
+    def test_followup_pagination(self):
+        for n in range(3):
+            self.write_input(dict(self.draft,detail='待检查 '+str(n)))
+            self.track('i'+str(n))
+        self.write_input(dict(self.draft,action='feedback',feedback=dict(
+            task_id='t',effect='failed',evidence='错例')))
+        f=self.record('--input',self.input)['event_id']
+        a=self.pending('--limit',2)
+        self.assertEqual((a['pending_count'],a['next_offset']), (1,None))
+        self.assertEqual(a['followups']['next_offset'],2)
+        b=self.pending('--limit',2,'--follow-up-offset',2)['followups']
+        self.assertEqual(len(b['items']),1)
+        self.assertIsNone(b['next_offset'])
+        self.write_input(dict(self.draft,reviewed_feedback=[f]))
+        self.track('review')
+        self.assertEqual(self.pending()['pending_count'],0)
+        self.assertEqual(self.pending()['followups']['total'],4)
+
+    def test_followup_marker_cannot_be_copied(self):
+        first=self.track('first')['event_id']
+        self.write_input(dict(self.draft,detail=self.rows()[0]['detail']))
+        self.record('--input',self.input,code=1)
+        example=dict(self.rows()[0],event_id='copy')
+        with self.ledger.open('a') as fp:
+            fp.write(json.dumps(example)+'\n')
+        result=self.pending()['followups']
+        self.assertEqual(result['total'],1)
+        self.assertEqual(result['items'][0]['event_id'], first)
+        self.assertIn('copy',str(result['warnings']))
+        self.write_input(self.draft)
+        self.track('close','invalid',first,first)
+        self.assertEqual(self.pending()['followups']['total'],0)
+
     def test_generates_valid_event_and_retries_without_new_identity(self):
         before = dt.datetime.now(dt.timezone.utc)
         first = self.record('--input', self.input)

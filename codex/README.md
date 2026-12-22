@@ -1,10 +1,10 @@
-# Codex 版 Curate 1.0.1
+# Codex 版 Curate 1.1.1
 
 手动整理项目知识、规则、经验和无用产物，并接续仍未解决的问题。此目录只适用于 Codex；Claude Code 版位于仓库根目录。
 
 ## 下载与安装
 
-下载 [curate-codex-v1.0.1.zip](https://github.com/LawlietJia/claude-code-curate-skill/releases/download/codex-v1.0.1/curate-codex-v1.0.1.zip)，先解压到临时位置，将其中 `curate/` 放入实际 `CODEX_HOME/skills/`（未设置 CODEX_HOME 时为 `~/.codex/skills/`）。已有同名目录时先比较并保留自己的修改，不直接覆盖。
+下载 [curate-codex-v1.1.1.zip](https://github.com/LawlietJia/claude-code-curate-skill/releases/download/codex-v1.1.1/curate-codex-v1.1.1.zip)，先解压到临时位置，将其中 `curate/` 放入实际 `CODEX_HOME/skills/`（未设置 CODEX_HOME 时为 `~/.codex/skills/`）。已有同名目录时先比较并保留自己的修改，不直接覆盖。
 
 也可克隆仓库后，只将 `codex/curate/` 安装到上述位置。根目录的 SKILL.md 属于 Claude Code，不应作为 Codex 版安装。保留 `curate/` 下的 agents、references、scripts 和 tests。
 

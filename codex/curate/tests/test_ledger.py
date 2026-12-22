@@ -52,6 +52,34 @@ class LedgerTests(unittest.TestCase):
         return subprocess.run([sys.executable, '-B', str(SCRIPT), *args],
                               capture_output=True, text=True, env=env)
 
+
+    def test_submitted_only_filters_before_paging(self):
+        env=dict(os.environ,CODEX_HOME=str(self.root))
+        args=['pending','--ledger',str(self.ledger),'--scope-kind','user','--root',str(self.root),
+              '--submitted-only','--limit','1']
+        m.append(self.ledger,self.event('project'))
+        self.scope={'kind':'user','root':str(self.root)}
+        m.append(self.ledger,self.event('unrelated'))
+        m.append(self.ledger,self.event('f','feedback'))
+        for label in ['closed','outside','one','two']:
+            e=self.event(label)
+            folder=self.root/'memories/extensions/ad_hoc/notes' if label!='outside' else self.root
+            e['submissions']=[{'path':str(folder/(label+'.md')),'sha256':'1'*64}]
+            m.append(self.ledger,e)
+            if label=='closed':
+                m.append(self.ledger,self.update(e,'done',status='resolved',remaining=''))
+        before=self.ledger.read_bytes()
+        first=self.cli(*args,env=env)
+        self.assertEqual(first.returncode,0,first.stderr)
+        data=json.loads(first.stdout)
+        self.assertEqual((data['total'],data['next_offset'],data['items'][0]['id']),(2,1,'one'))
+        second=json.loads(self.cli(*args,'--offset','1',env=env).stdout)
+        self.assertEqual(second['items'][0]['id'],'two')
+        self.assertNotEqual(self.cli(*args,'--scope-kind','project',env=env).returncode,0)
+        self.assertNotEqual(self.cli(*args,'--root',str(self.root/'other'),env=env).returncode,0)
+        self.assertEqual(before,self.ledger.read_bytes())
+        self.assertFalse((self.root/'memories').exists())
+
     def test_readonly_absent_creates_nothing(self):
         for command in ('validate', 'pending', 'history'):
             args = [command, '--ledger', str(self.ledger)]
